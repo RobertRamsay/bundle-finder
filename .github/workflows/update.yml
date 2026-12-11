@@ -19,7 +19,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,6 +29,12 @@ jobs:
           cache-dependency-path: scraper/package-lock.json
       - run: npm ci
         working-directory: scraper
+      # bundle pages saved by earlier runs (see scrape.mjs)
+      - uses: actions/cache@v4
+        with:
+          path: scraper/.cache
+          key: bundle-pages-${{ github.run_id }}
+          restore-keys: bundle-pages-
       - run: node scrape.mjs --out ../site
         working-directory: scraper
       - uses: actions/upload-pages-artifact@v3

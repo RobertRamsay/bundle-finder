@@ -6,3 +6,4 @@ scraper/node_modules/
 # local only
 scratch/
 release/
+scraper/.cache/

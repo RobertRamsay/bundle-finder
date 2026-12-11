@@ -1,7 +1,12 @@
 // Bundle Finder for itch.io: daily scraper. Downloads itch.io's bundle and
 // sale lists and each bundle's page (politely, one at a time), parses them
 // with ../parse.js and writes site/: bundles.json + the page itself.
-//   node scrape.mjs [--out ../site] [--cache dir] [--delay 600]
+// Bundle pages are kept in --cache between runs (GitHub's job cache): each run
+// fetches the four list pages (prices, discounts, end dates, money raised),
+// new bundles, and up to --refresh of the oldest saved pages, within --budget
+// minutes, so itch.io gets a few dozen requests a day.
+//   node scrape.mjs [--out ../site] [--cache dir] [--delay 1500] [--refresh 40]
+//                   [--max-age-days 3] [--budget 20]
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -15,8 +20,11 @@ const { buildBundles } = require(path.join(root, 'parse.js'));
 
 const arg = (name, def) => { const i = process.argv.indexOf('--' + name); return i > 0 ? process.argv[i + 1] : def; };
 const OUT = path.resolve(arg('out', path.join(root, 'site')));
-const CACHE = arg('cache', null);          // optional: reuse pages from a folder (testing)
-const DELAY = +arg('delay', 600);
+const CACHE = path.resolve(arg('cache', path.join(here, '.cache')));
+const DELAY = +arg('delay', 1500);
+const REFRESH = +arg('refresh', 40);
+const MAX_AGE = +arg('max-age-days', 3) * 86400000;
+const BUDGET_END = Date.now() + +arg('budget', 20) * 60000;
 const UA = 'BundleFinder/1.0 (+https://polytricity.itch.io/bundle-finder)';
 
 const LISTS = {
@@ -32,7 +40,11 @@ async function get(url) {
     await sleep(DELAY);
     const r = await fetch(url, { headers: { 'User-Agent': UA } });
     if (r.ok) return r.text();
-    if ((r.status === 429 || r.status >= 500) && attempt < 5) { await sleep(10000 * attempt); continue; }
+    if ((r.status === 429 || r.status >= 500) && attempt < 5) {
+      const after = +r.headers.get('retry-after') || 0;
+      await sleep(Math.max(after * 1000, 15000 * attempt));
+      continue;
+    }
     throw new Error(`${r.status} ${url}`);
   }
 }
@@ -65,26 +77,32 @@ if (fs.existsSync(extraFile)) {
   }
 }
 
-let n = 0, failed = 0;
-for (const p of paths) {
-  n++;
-  const key = p.replace(/^\/([bs])\/(\d+)\/.*$/, '$1$2');
+fs.mkdirSync(CACHE, { recursive: true });
+const keyOf = p => p.replace(/^\/([bs])\/(\d+)\/.*$/, '$1$2');
+const file = (p, ext) => path.join(CACHE, keyOf(p) + ext);
+const age = p => fs.existsSync(file(p, '.html')) ? Date.now() - fs.statSync(file(p, '.html')).mtimeMs : Infinity;
+// new bundles first, then the oldest saved pages past MAX_AGE (at most REFRESH of them)
+const all = [...paths];
+const fresh = all.filter(p => age(p) === Infinity);
+const stale = all.filter(p => age(p) !== Infinity && age(p) > MAX_AGE).sort((x, y) => age(y) - age(x)).slice(0, REFRESH);
+let fetched = 0, failed = 0, outOfTime = 0;
+for (const p of [...fresh, ...stale]) {
+  if (Date.now() > BUDGET_END) { outOfTime++; continue; }
   try {
-    let html, ini;
-    const cached = CACHE && path.join(CACHE, key + '.html');
-    if (cached && fs.existsSync(cached)) {
-      html = fs.readFileSync(cached, 'utf8');
-      const j = fs.readFileSync(path.join(CACHE, key + '.json'), 'utf8');
-      ini = j === 'null' ? null : JSON.parse(j);
-    } else {
-      const raw = await get('https://itch.io' + p);
-      html = trim(raw, /<div class="[a-z_]+_page promotion_page/);
-      ini = init(raw);
-    }
-    D.details[p] = { init: ini, html };
+    const raw = await get('https://itch.io' + p);
+    fs.writeFileSync(file(p, '.html'), trim(raw, /<div class="[a-z_]+_page promotion_page/));
+    fs.writeFileSync(file(p, '.json'), JSON.stringify(init(raw)));
+    fetched++;
+    if (fetched % 25 === 0) console.log(`${fetched} / ${fresh.length + stale.length} bundle pages`);
   } catch (e) { failed++; console.warn('skipped', p, e.message); }
-  if (n % 25 === 0) console.log(`${n} / ${paths.size} bundle pages`);
 }
+let missing = 0;
+for (const p of all) {
+  if (!fs.existsSync(file(p, '.html'))) { missing++; continue; }
+  const j = fs.readFileSync(file(p, '.json'), 'utf8');
+  D.details[p] = { init: j === 'null' ? null : JSON.parse(j), html: fs.readFileSync(file(p, '.html'), 'utf8') };
+}
+console.log(`bundle pages: ${fetched} fetched (${fresh.length} new, ${stale.length} refreshed), ${failed} failed, ${outOfTime} left for the next run, ${missing} without a page yet`);
 
 const parser = new DOMParser();
 const bundles = buildBundles(D, html => parser.parseFromString('<!DOCTYPE html><html><body>' + html + '</body></html>', 'text/html'));
@@ -94,4 +112,4 @@ fs.mkdirSync(OUT, { recursive: true });
 fs.writeFileSync(path.join(OUT, 'bundles.json'), JSON.stringify({ fetched: D.fetched, bundles }));
 for (const f of ['index.html', 'parse.js']) fs.copyFileSync(path.join(root, f), path.join(OUT, f));
 fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
-console.log(`done: ${bundles.length} bundles from ${paths.size} pages (${failed} skipped) -> ${OUT}`);
+console.log(`done: ${bundles.length} bundles -> ${OUT}`);
