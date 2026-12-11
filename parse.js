@@ -37,6 +37,16 @@
     if (labels.length === values.length) labels.forEach((l, i) => s[txt(l).toLowerCase()] = txt(values[i]));
     return s;
   }
+  // what a bundle holds, from itch's own wording ("9 games", "6 asset packs", "3 tools", "12 items")
+  function contentsOf(noun) {
+    const n = String(noun || '').toLowerCase();
+    if (!n || /^items?$/.test(n)) return 'mixed';
+    if (/asset|pack|kit|\barts?\b|sprite|texture|font|model/.test(n)) return 'assets';
+    if (/tool/.test(n)) return 'tools';
+    if (/book|comic|ttrpg|supplement|document|zine|adventure/.test(n)) return 'books';
+    if (/game/.test(n)) return 'games';
+    return 'mixed';
+  }
   const inside = (el, sel) => { for (let p = el.parentElement; p; p = p.parentElement) if (p.matches && p.matches(sel)) return true; return false; };
 
   // D: { lists: {name: html}, extra: [path], details: {path: {init, html}} }
@@ -61,6 +71,8 @@
         b.authors = [...row.querySelectorAll('.sale_author a')].map(txt);
         const gc = row.querySelector('.game_count');
         b.itemCount = parseInt(txt(gc)) || b.itemCount;
+        const noun = /^\d+\s+(.+?)(?:\s+for\b|\s+-?\d+%|$)/.exec(txt(gc));
+        if (noun) b.noun = noun[1];
         const del = row.querySelector('.total_price'), now = gc && gc.querySelector('strong');
         if (del) b.fullPrice = money(txt(del));
         if (now) { b.price = money(txt(now)); b.currency = cur(txt(now)); }
@@ -81,6 +93,7 @@
       const init = det.init || {};
       if (init.start_date) b.start = utc(init.start_date);
       if (init.end_date && !b.end) b.end = utc(init.end_date);
+      if (init.group_noun && !b.noun) b.noun = init.group_noun;
       const t = doc.querySelector('.promotion_title'); if (t && !b.title) b.title = txt(t);
       const host = doc.querySelector('.promotion_host');
       if (host && !b.authors.length) b.authors = [...host.querySelectorAll('a')].map(txt);
@@ -120,6 +133,7 @@
     return [...bundles.values()].filter(b => b.title).map(b => {
       b.kind = b.lists.has('extra') && b.lists.size === 1 ? 'extra' : b.path.startsWith('/b/') || b.lists.has('coop') ? 'coop' : b.saleType === 'sale' ? 'sale' : 'bundle';
       if (b.price == null && b.savings === 100) b.price = 0;
+      b.contents = contentsOf(b.noun);
       if (b.savings == null && b.fullPrice && b.price != null) b.savings = Math.round(100 * (1 - b.price / b.fullPrice));
       b.lists = [...b.lists];
       b.platforms = [...b.platforms];

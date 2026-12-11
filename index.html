@@ -18,6 +18,10 @@
   header h1 { margin: 0; font-size: 20px; letter-spacing: .5px; }
   header h1 span { color: var(--accent); font-size: 14px; font-weight: 600; }
   #status { color: var(--dim); font-size: 13px; }
+  #refresh { padding: 10px 22px; border: 0; border-radius: 9px; background: linear-gradient(90deg, var(--accent), #ff8a5c);
+             color: #fff; font: 700 16px "Segoe UI", system-ui, sans-serif; cursor: pointer; white-space: nowrap; box-shadow: 0 2px 10px #ff5c8a55; }
+  #refresh:hover { filter: brightness(1.1); }
+  #refresh:disabled { opacity: .6; cursor: wait; }
   #search { flex: 1; min-width: 260px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line);
             background: #0b0914; color: var(--text); font-size: 15px; }
   .layout { display: grid; grid-template-columns: 270px 1fr; min-height: calc(100vh - 64px); }
@@ -66,6 +70,7 @@
 <header>
   <h1>Bundle Finder <span>for itch.io</span></h1>
   <input id="search" type="search" placeholder="Keywords: words in titles, creators, items, genres.  -word to exclude" autofocus>
+  <button id="refresh" title="Load the latest bundle list">&#x27F3; Refresh</button>
   <div id="status"></div>
 </header>
 <div class="layout">
@@ -91,6 +96,14 @@
     <label><input type="checkbox" data-type="coop" checked> Co-op bundles</label>
     <label><input type="checkbox" data-type="sale"> Sales (discounts, not bundles)</label>
     <label><input type="checkbox" data-type="extra" checked> From extra-bundles.txt</label>
+
+    <h3>Contains</h3>
+    <label><input type="checkbox" data-contents="games" checked> Games <span class="hint" data-count="games"></span></label>
+    <label><input type="checkbox" data-contents="assets" checked> Asset packs <span class="hint" data-count="assets"></span></label>
+    <label><input type="checkbox" data-contents="tools" checked> Tools <span class="hint" data-count="tools"></span></label>
+    <label><input type="checkbox" data-contents="books" checked> Books, comics &amp; tabletop <span class="hint" data-count="books"></span></label>
+    <label><input type="checkbox" data-contents="mixed" checked> Mixed items <span class="hint" data-count="mixed"></span></label>
+    <p class="hint">As the bundle describes itself ("9 games", "6 asset packs", "12 items").</p>
 
     <h3>Deal</h3>
     <label><input type="checkbox" id="onSale"> Discounted only</label>
@@ -166,7 +179,7 @@ async function load() {
   for (const wait of [0, 1500, 4000, 8000]) {
     if (wait) { $('status').textContent = 'Still trying to load the bundles…'; await new Promise(r => setTimeout(r, wait)); }
     try {
-      const r = await fetch(ONLINE_DATA, { cache: wait ? 'reload' : 'no-cache' });
+      const r = await fetch(ONLINE_DATA, { cache: wait || sessionStorage.getItem('ibf-refresh') ? 'reload' : 'no-cache' });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const j = await r.json();
       return { list: j.bundles, fetched: j.fetched, how: 'Updated every day.' };
@@ -184,6 +197,7 @@ function saveState() {
   FIELDS.forEach(f => { const e = $(f); s[f] = e.type === 'checkbox' ? e.checked : e.value; });
   s.types = [...document.querySelectorAll('[data-type]')].map(e => [e.dataset.type, e.checked]);
   s.plats = [...document.querySelectorAll('[data-plat]')].map(e => [e.dataset.plat, e.checked]);
+  s.contents = [...document.querySelectorAll('[data-contents]')].map(e => [e.dataset.contents, e.checked]);
   localStorage.setItem('ibf', JSON.stringify(s));
 }
 function loadState() {
@@ -192,6 +206,7 @@ function loadState() {
   FIELDS.forEach(f => { if (s[f] === undefined) return; const e = $(f); if (e.type === 'checkbox') e.checked = s[f]; else e.value = s[f]; });
   (s.types || []).forEach(([t, c]) => { const e = document.querySelector(`[data-type="${t}"]`); if (e) e.checked = c; });
   (s.plats || []).forEach(([t, c]) => { const e = document.querySelector(`[data-plat="${t}"]`); if (e) e.checked = c; });
+  (s.contents || []).forEach(([t, c]) => { const e = document.querySelector(`[data-contents="${t}"]`); if (e) e.checked = c; });
 }
 
 function terms() {
@@ -210,12 +225,14 @@ function apply() {
   $('minDiscVal').textContent = $('minDisc').value + '%';
   const types = new Set([...document.querySelectorAll('[data-type]:checked')].map(e => e.dataset.type));
   const plats = [...document.querySelectorAll('[data-plat]:checked')].map(e => e.dataset.plat);
+  const contents = new Set([...document.querySelectorAll('[data-contents]:checked')].map(e => e.dataset.contents));
   const t = terms();
   const pMin = num('priceMin'), pMax = num('priceMax'), per = num('perItemMax'), iMin = num('itemsMin'), iMax = num('itemsMax');
   const endD = num('endDays'), newD = num('newDays'), minDisc = +$('minDisc').value, genre = $('genre').value;
   const now = Date.now();
   let list = all.filter(b => {
     if (!types.has(b.kind) && !(types.has('extra') && b.lists.has('extra'))) return false;
+    if (!contents.has(b.contents || 'mixed')) return false;
     if (t.inc.some(w => !b.blob.includes(w)) || t.exc.some(w => b.blob.includes(w))) return false;
     if ($('onSale').checked && !(b.savings > 0)) return false;
     if (minDisc && !(b.savings >= minDisc)) return false;
@@ -286,7 +303,7 @@ function render(list, words) {
           ${b.price != null ? `<span class="now">${fmt(b, b.price)}</span>` : ''}
           ${b.fullPrice ? `<del>${fmt(b, b.fullPrice)}</del>` : ''}
           ${b.savings > 0 ? `<span class="badge save">-${b.savings}%</span>` : ''}
-          ${b.itemCount ? `<span class="badge">${b.itemCount} items</span>` : ''}
+          ${b.itemCount ? `<span class="badge">${b.itemCount} ${esc(b.noun || 'items')}</span>` : ''}
           ${b.perItem != null ? `<span class="badge">${fmt(b, b.perItem)} each</span>` : ''}
         </div>
         <div class="badges">
@@ -314,7 +331,11 @@ async function init() {
     $('status').textContent = '';
     return;
   }
+  sessionStorage.removeItem('ibf-refresh');
   all = prepare(data.list);
+  const cc = {};
+  all.forEach(b => cc[b.contents || 'mixed'] = (cc[b.contents || 'mixed'] || 0) + 1);
+  document.querySelectorAll('[data-count]').forEach(el => el.textContent = '(' + (cc[el.dataset.count] || 0) + ')');
   if (!all.some(b => b.lists.has('extra'))) document.querySelector('[data-type="extra"]').closest('label').style.display = 'none';
   const genreCount = {};
   all.forEach(b => b.genres.forEach(g => genreCount[g] = (genreCount[g] || 0) + 1));
@@ -327,6 +348,23 @@ async function init() {
   document.querySelectorAll('#filters input, #filters select, #search').forEach(e => e.addEventListener('input', apply));
   $('reset').onclick = () => { localStorage.removeItem('ibf'); location.reload(); };
   apply();
+}
+$('refresh').onclick = () => {
+  if (window.ITCH_DATA) {
+    // the Windows download: new prices come from Update bundles.cmd
+    if (!confirmOffline()) return;
+  }
+  $('refresh').disabled = true;
+  $('refresh').textContent = 'Refreshing…';
+  sessionStorage.setItem('ibf-refresh', '1');
+  location.reload();
+};
+function confirmOffline() {
+  const st = $('status');
+  if (st.dataset.told) return true;
+  st.dataset.told = '1';
+  st.textContent = 'To fetch new prices, run "Update bundles.cmd" first, then press Refresh again.';
+  return false;
 }
 init();
 </script>
