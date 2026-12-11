@@ -161,10 +161,19 @@ async function load() {
     return { list, fetched: local.fetched, how: 'Run "Update bundles.cmd" to refresh.' };
   }
   $('status').textContent = 'Loading today\'s bundles…';
-  const r = await fetch(ONLINE_DATA, { cache: 'no-cache' });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  const j = await r.json();
-  return { list: j.bundles, fetched: j.fetched, how: 'Updated every day.' };
+  // a few tries: a network blip shouldn't leave the page empty
+  let last;
+  for (const wait of [0, 1500, 4000, 8000]) {
+    if (wait) { $('status').textContent = 'Still trying to load the bundles…'; await new Promise(r => setTimeout(r, wait)); }
+    try {
+      const r = await fetch(ONLINE_DATA, { cache: wait ? 'reload' : 'no-cache' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      return { list: j.bundles, fetched: j.fetched, how: 'Updated every day.' };
+    } catch (e) { last = e; }
+  }
+  last.online = true;
+  throw last;
 }
 
 // ---- filters ----
@@ -298,7 +307,10 @@ async function init() {
   let data;
   try { data = await load(); }
   catch (e) {
-    document.querySelector('main').innerHTML = '<div class="empty" style="font-size:16px">Couldn\'t load the bundle list (' + esc(e.message) + ').<br>Check your internet connection and reload. In the Windows download, double-click <b>Update bundles.cmd</b> to fetch the bundles yourself.</div>';
+    document.querySelector('main').innerHTML = e.online
+      ? '<div class="empty" style="font-size:16px">Couldn\'t reach the bundle list (' + esc(e.message) + ').<br>Check your internet connection. If you use an ad or privacy blocker, allow <b>robertramsay.github.io</b>, where the daily list is kept.<br><br><button class="reset" style="width:auto;padding:8px 22px" onclick="location.reload()">Try again</button></div>'
+      : '<div class="empty" style="font-size:16px">Couldn\'t read the bundles (' + esc(e.message) + ').<br>Double-click <b>Update bundles.cmd</b> again to fetch them.</div>';
+    document.querySelectorAll('#filters input, #filters select').forEach(el => el.disabled = true);
     $('status').textContent = '';
     return;
   }
