@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths: ['index.html', 'parse.js', 'extra-bundles.txt', 'scraper/**', '.github/workflows/**']
 
 permissions:
   contents: read
