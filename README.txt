@@ -7,7 +7,8 @@ range, price per item, number of items, genre, platform, end date, new.
 Sort by biggest discount, cheapest, cheapest per item, most items, most
 raised / most buyers (goal bundles), ending soonest, newest.
 
-Windows, nothing to install.
+Runs in the browser on https://polytricity.itch.io/bundle-finder (updated daily).
+This download is the offline Windows version: nothing to install.
 
 1. Double-click "Update bundles.cmd". It downloads itch.io's bundle and
    sale lists and each bundle's page (the first time takes a few minutes;
@@ -28,3 +29,4 @@ Notes
            Update bundles.cmd -MaxAgeHours 2   (refresh bundle pages sooner)
 
 Not made by or affiliated with itch.io. Made by polytricity (polytricity.itch.io).
+MIT licence: see LICENSE.txt. Source: https://github.com/RobertRamsay/bundle-finder

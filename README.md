@@ -15,4 +15,4 @@ Search and filter every itch.io bundle and sale: keywords (titles, creators and 
 
 itch.io doesn't publish how many copies a bundle has sold; only goal bundles show money raised and buyers.
 
-Made by polytricity. Not made by or affiliated with itch.io.
+Made by polytricity. Not made by or affiliated with itch.io. MIT licence (see LICENSE).
