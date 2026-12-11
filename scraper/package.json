@@ -1,0 +1,8 @@
+{
+  "name": "bundle-finder-scraper",
+  "private": true,
+  "type": "module",
+  "description": "Builds bundles.json for Bundle Finder for itch.io",
+  "scripts": { "scrape": "node scrape.mjs" },
+  "dependencies": { "linkedom": "^0.18.5" }
+}

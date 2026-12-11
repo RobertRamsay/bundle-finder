@@ -1,0 +1,8 @@
+# made by Update bundles.cmd / the scraper
+data.js
+cache/
+site/
+scraper/node_modules/
+# local only
+scratch/
+release/

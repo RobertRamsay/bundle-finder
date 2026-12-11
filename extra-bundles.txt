@@ -1,0 +1,5 @@
+# Bundles to include that itch.io's Bundles / Sales lists leave out.
+# Paste one itch.io bundle or sale link per line, for example:
+#   https://itch.io/s/123456/some-bundle
+#   https://itch.io/b/1234/some-co-op-bundle
+# Lines starting with # are ignored.
