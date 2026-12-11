@@ -1,0 +1,18 @@
+"""Builds the itch.io uploads: release/BundleFinder-<v>-windows.zip (offline,
+fetches with PowerShell) and release/BundleFinder-<v>-html5.zip (runs in the
+browser on the daily bundles.json).  python tools/package.py 1.0.2"""
+import os, sys, zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+v = sys.argv[1]
+os.makedirs(os.path.join(ROOT, 'release'), exist_ok=True)
+sets = {
+    'windows': (['README.txt', 'Update bundles.cmd', 'fetch.ps1', 'index.html', 'parse.js', 'extra-bundles.txt'], 'BundleFinder/'),
+    'html5': (['index.html', 'parse.js'], ''),   # itch wants index.html at the top
+}
+for name, (files, prefix) in sets.items():
+    out = os.path.join(ROOT, 'release', f'BundleFinder-{v}-{name}.zip')
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+        for f in files:
+            z.write(os.path.join(ROOT, f), prefix + f)
+    print(out, zipfile.ZipFile(out).namelist())
