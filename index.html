@@ -102,7 +102,7 @@
     <label><input type="checkbox" data-contents="tools" checked> Tools <span class="hint" data-count="tools"></span></label>
     <label><input type="checkbox" data-contents="books" checked> Books, comics &amp; tabletop <span class="hint" data-count="books"></span></label>
     <label><input type="checkbox" data-contents="mixed" checked> Mixed items <span class="hint" data-count="mixed"></span></label>
-    <p class="hint">As the bundle describes itself ("9 games", "6 asset packs", "12 items").</p>
+    <p class="hint">itch's own word for the bundle ("9 games", "6 asset packs") when it gives one, otherwise what most of its items are, from their genre and tags.</p>
 
     <h3>Deal</h3>
     <label><input type="checkbox" id="onSale"> Discounted only</label>
@@ -139,6 +139,7 @@
   </aside>
   <main>
     <div id="summary"></div>
+    <div id="tagstatus" class="hint"></div>
     <div id="results"></div>
   </main>
 </div>
@@ -161,9 +162,101 @@ function prepare(list) {
     b.saved = b.fullPrice && b.price != null ? b.fullPrice - b.price : null;
     b.perItem = b.price != null && b.itemCount ? b.price / b.itemCount : null;
     b.genres = new Set(b.items.map(i => i.genre).filter(Boolean));
-    b.blob = [b.title, b.authors.join(' '), b.description, ...b.items.map(i => [i.title, i.text, i.author, i.genre].join(' ')), [...b.genres].join(' ')].join(' \n ').toLowerCase();
+    b.itchContents = b.contents || 'mixed';   // itch's own wording, when its lists say
+    b.blob = makeBlob(b);
   }
   return list;
+}
+const makeBlob = b => [b.title, b.authors.join(' '), b.description,
+  ...b.items.map(i => [i.title, i.text, i.author, i.genre, (i.tags || []).join(' ')].join(' ')), [...b.genres].join(' ')].join(' \n ').toLowerCase();
+
+// ---- item tags and categories, fetched by the visitor's own browser ----
+// Every itch.io project has a public data file (<project>/data.json, readable from any
+// site) with its tags. A few at a time, the items of the bundles on screen first; kept
+// in this browser for two weeks, so a later visit only fetches what's new.
+const TAG_KEY = 'ibf-tags', TAG_DAYS = 14;
+let tagCache = {};
+try { tagCache = JSON.parse(localStorage.getItem(TAG_KEY)) || {}; } catch (e) {}
+const itemsByUrl = new Map();
+let lastList = [], tagQueue = [], tagBusy = 0, tagDone = 0, tagTotal = 0, tagDirty = false;
+const TOOL_TAGS = /\b(tools?|utility|software|editor|engine|plugin|add-?on|emulator|debugger|generator|maker|gamemaker|game-maker|level-editor|programming|development|framework|library|application|app|productivity|devtools?|art-tool)\b/;
+const ASSET_TAGS = /(asset|sprite|tileset|tile-set|textures?\b|sound-effects|sfx|soundtrack|music-pack|\bicons?\b|\bgui\b|\bui\b|fonts?\b|3d-model|low-poly|\bvfx\b|particles|brushes|shaders?\b|backgrounds?\b|portraits?\b)/;
+const BOOK_TAGS = /\b(ttrpg|tabletop|zine|rpg-supplement|books?|comics?|manga|one-page-rpg|solo-rpg|journaling)\b/;
+const GAME_TAGS = /\b(singleplayer|multiplayer|platformer|puzzle|shooter|roguelike|roguelite|visual-novel|horror|arcade|action|adventure|metroidvania|game-jam|short|cozy|survival|strategy)\b/;
+// what one item is: itch shows a genre only for games; otherwise its tags tell
+function itemKind(it) {
+  if (it.genre) return 'games';
+  if (!it.tags || !it.tags.length) return null;
+  const t = it.tags.join(' ');
+  if (BOOK_TAGS.test(t)) return 'books';
+  if (TOOL_TAGS.test(t)) return 'tools';
+  if (ASSET_TAGS.test(t)) return 'assets';
+  if (GAME_TAGS.test(t)) return 'games';
+  return null;
+}
+// what a bundle holds: itch's own word when its lists give one, else what most of its items are
+function bundleContents(b) {
+  if (b.itchContents !== 'mixed' || !b.items.length) return b.itchContents;
+  const n = {}; let known = 0;
+  for (const it of b.items) { const k = itemKind(it); if (k) { n[k] = (n[k] || 0) + 1; known++; } }
+  if (known < b.items.length / 2) return 'mixed';
+  const [top, c] = Object.entries(n).sort((x, y) => y[1] - x[1])[0];
+  return c / known >= 0.6 ? top : 'mixed';
+}
+function dataUrl(u) {
+  try { const x = new URL(u); return /\.itch\.io$/.test(x.hostname) ? x.origin + x.pathname.replace(/\/$/, '') + '/data.json' : null; }
+  catch (e) { return null; }
+}
+function startTags() {
+  for (const b of all) for (const it of b.items) {
+    if (!it.url) continue;
+    if (!itemsByUrl.has(it.url)) itemsByUrl.set(it.url, []);
+    itemsByUrl.get(it.url).push(it);
+  }
+  const now = Date.now();
+  for (const [u, list] of itemsByUrl) {
+    const c = tagCache[u];
+    if (c && now - c[0] < TAG_DAYS * DAY) list.forEach(it => it.tags = c[1]);
+    else delete tagCache[u];
+  }
+  tagTotal = itemsByUrl.size;
+  tagDone = [...itemsByUrl.values()].filter(l => l[0].tags).length;
+  updateKinds();
+  pumpTags();
+  setInterval(() => { if (tagDirty) { tagDirty = false; updateKinds(); } }, 2000);
+}
+function pumpTags() {
+  if (!tagQueue.length) {
+    // the bundles on screen first, then the rest
+    const seen = new Set();
+    for (const b of lastList.concat(all)) for (const it of b.items)
+      if (it.url && !it.tags && !it.tagFailed && !seen.has(it.url)) { seen.add(it.url); tagQueue.push(it.url); }
+  }
+  while (tagBusy < 4 && tagQueue.length) {
+    const u = tagQueue.shift(), list = itemsByUrl.get(u);
+    if (!list || list[0].tags || list[0].tagFailed) continue;
+    const du = dataUrl(u);
+    if (!du) { list.forEach(it => it.tagFailed = true); tagDone++; continue; }
+    tagBusy++;
+    fetch(du).then(r => r.ok ? r.json() : null).then(j => {
+      const tags = j && Array.isArray(j.tags) ? j.tags : [];
+      list.forEach(it => it.tags = tags);
+      tagCache[u] = [Date.now(), tags];
+    }).catch(() => list.forEach(it => it.tagFailed = true))
+      .finally(() => { tagBusy--; tagDone++; tagDirty = true; pumpTags(); });
+  }
+}
+function updateKinds() {
+  for (const b of all) { b.contents = bundleContents(b); b.blob = makeBlob(b); }
+  const cc = {};
+  all.forEach(b => cc[b.contents] = (cc[b.contents] || 0) + 1);
+  document.querySelectorAll('[data-count]').forEach(el => el.textContent = '(' + (cc[el.dataset.count] || 0) + ')');
+  try { localStorage.setItem(TAG_KEY, JSON.stringify(tagCache)); } catch (e) {}
+  const done = tagDone >= tagTotal;
+  $('tagstatus').textContent = done ? '' : `Reading item tags: ${tagDone} of ${tagTotal}…`;
+  // results only change where tags matter: a keyword search or a Contains filter
+  const filtering = $('search').value.trim() || [...document.querySelectorAll('[data-contents]')].some(c => !c.checked);
+  if (filtering && !document.querySelector('#results details[open]')) apply(true);
 }
 
 async function load() {
@@ -220,7 +313,7 @@ function terms() {
   return out;
 }
 
-function apply() {
+function apply(fromTags) {
   saveState();
   $('minDiscVal').textContent = $('minDisc').value + '%';
   const types = new Set([...document.querySelectorAll('[data-type]:checked')].map(e => e.dataset.type));
@@ -263,6 +356,8 @@ function apply() {
     az: (a, b) => a.title.localeCompare(b.title)
   }[$('sort').value];
   list.sort((a, b) => by(a, b) || a.order - b.order);
+  lastList = list;
+  if (!fromTags && tagQueue.length) { tagQueue = []; pumpTags(); }
   render(list, t.inc);
 }
 
@@ -293,7 +388,7 @@ function render(list, words) {
     const ending = b.end && b.end - Date.now() < 3 * DAY && b.end > Date.now();
     const isNew = b.start && Date.now() - b.start < 7 * DAY;
     const pct = b.goal ? Math.min(100, Math.round(100 * b.raised / b.goal)) : 0;
-    const matchedItems = words.length ? b.items.filter(i => words.some(w => (i.title + ' ' + i.text + ' ' + i.genre).toLowerCase().includes(w))) : [];
+    const matchedItems = words.length ? b.items.filter(i => words.some(w => [i.title, i.text, i.genre, (i.tags || []).join(' ')].join(' ').toLowerCase().includes(w))) : [];
     return `<div class="card">
       <a class="thumbs" href="${esc(b.url)}" target="_blank">${b.thumbs.slice(0, 5).map(s => `<img loading="lazy" src="${esc(s)}" alt="">`).join('')}</a>
       <div class="body">
@@ -317,7 +412,7 @@ function render(list, words) {
         ${b.goal ? `<div class="goal">Raised ${fmt(b, b.raised)} of ${fmt(b, b.goal)}${b.contributors ? ` · ${b.contributors} buyers` : ''}<div class="bar"><div style="width:${pct}%"></div></div></div>` : ''}
         ${matchedItems.length ? `<div class="goal">Matches: ${matchedItems.slice(0, 4).map(i => hi(i.title, words)).join(', ')}${matchedItems.length > 4 ? '…' : ''}</div>` : ''}
         ${b.items.length ? `<details><summary>${b.items.length} items${b.genres.size ? ': ' + esc([...b.genres].slice(0, 4).join(', ')) : ''}</summary><ul class="items">${b.items.map(i =>
-          `<li><a href="${esc(i.url)}" target="_blank">${hi(i.title, words)}</a> <span class="meta">${esc([i.genre, i.price, i.author].filter(Boolean).join(' · '))}</span><div class="meta">${hi(i.text, words)}</div></li>`).join('')}</ul></details>` : ''}
+          `<li><a href="${esc(i.url)}" target="_blank">${hi(i.title, words)}</a> <span class="meta">${esc([i.genre, i.price, i.author].filter(Boolean).join(' · '))}</span><div class="meta">${hi(i.text, words)}</div>${i.tags && i.tags.length ? `<div class="meta">#${i.tags.slice(0, 8).map(t => hi(t, words)).join(' #')}</div>` : ''}</li>`).join('')}</ul></details>` : ''}
       </div></div>`;
   }).join('');
 }
@@ -335,9 +430,6 @@ async function init() {
   }
   sessionStorage.removeItem('ibf-refresh');
   all = prepare(data.list);
-  const cc = {};
-  all.forEach(b => cc[b.contents || 'mixed'] = (cc[b.contents || 'mixed'] || 0) + 1);
-  document.querySelectorAll('[data-count]').forEach(el => el.textContent = '(' + (cc[el.dataset.count] || 0) + ')');
   const genreCount = {};
   all.forEach(b => b.genres.forEach(g => genreCount[g] = (genreCount[g] || 0) + 1));
   Object.entries(genreCount).sort((a, b) => b[1] - a[1]).forEach(([g, n]) => {
@@ -349,6 +441,7 @@ async function init() {
   document.querySelectorAll('#filters input, #filters select, #search').forEach(e => e.addEventListener('input', apply));
   $('reset').onclick = () => { localStorage.removeItem('ibf'); location.reload(); };
   apply();
+  startTags();
 }
 $('refresh').onclick = () => {
   if (window.ITCH_DATA) {
