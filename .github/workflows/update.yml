@@ -21,7 +21,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,7 +37,7 @@ jobs:
           path: scraper/.cache
           key: bundle-pages-${{ github.run_id }}
           restore-keys: bundle-pages-
-      - run: node scrape.mjs --out ../site
+      - run: node scrape.mjs --out ../site --budget 45
         working-directory: scraper
       # GitHub turns scheduled runs off after 60 days without a commit: keep them on
       - name: Keep the schedule alive

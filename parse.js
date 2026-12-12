@@ -86,6 +86,7 @@
       });
     }
     for (const p of D.extra || []) get(p).lists.add('extra');
+    for (const p of D.found || []) get(p).lists.add('found');   // discovered by number, not on itch's lists
 
     for (const [path, det] of Object.entries(D.details || {})) {
       const b = get(path);
@@ -114,19 +115,21 @@
       const meta = txt(doc.querySelector('.promotion_meta'));
       if (/pay what you want|name your own price/i.test(meta)) b.pwyw = true;
       if (b.savings == null) { const m = meta.match(/(\d+)%/); if (m) b.savings = +m[1]; }
-      if (!b.saleType) b.saleType = doc.querySelector('.bundle_rate, .bundle_price') ? 'bundle' : 'sale';
+      // "Buy everything for $9" is a bundle; "Each item 50% off! or buy everything for $18" is a sale
+      if (!b.saleType) b.saleType = doc.querySelector('.bundle_rate') || (doc.querySelector('.bundle_price') && !/each item[^!]*% off/i.test(meta)) ? 'bundle' : 'sale';
       // this bundle's own goal stats, not those of the related sales further down
       const goalEl = [...doc.querySelectorAll('.goal_progress_widget')].find(g => !inside(g, '.sale_row'));
       const st = stats(goalEl);
       if (st.raised) { b.raised = money(st.raised); b.goal = money(st.goal); }
       if (st.contributors) b.contributors = money(st.contributors);
       b.description = txt(doc.querySelector('.formatted_description, .promotion_description, .user_formatted'));
-      b.items = [...doc.querySelectorAll('.game_grid_widget .game_cell')].filter(c => !inside(c, '.sale_recommendations, .sale_row')).map(c => {
-        const ta = c.querySelector('.game_title a');
+      b.items = [...doc.querySelectorAll('.game_grid_widget .game_cell, .bundle_game_grid_widget .game_cell')].filter(c => !inside(c, '.sale_recommendations, .sale_row')).map(c => {
+        // big bundles use itch's compact grid: .label a.title and .user_link instead
+        const ta = c.querySelector('.game_title a') || c.querySelector('.label a.title');
         const img = c.querySelector('.game_thumb img');
         const it = {
           title: txt(ta), url: attr(ta, 'href'), text: txt(c.querySelector('.game_text')),
-          author: txt(c.querySelector('.game_author')), genre: txt(c.querySelector('.game_genre')),
+          author: txt(c.querySelector('.game_author') || c.querySelector('.user_row')), genre: txt(c.querySelector('.game_genre')),
           price: txt(c.querySelector('.price_value')), platforms: [...platformsIn(c, new Set())],
           thumb: img ? (attr(img, 'data-lazy_src') || attr(img, 'src')) : ''
         };

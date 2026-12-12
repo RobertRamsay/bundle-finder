@@ -1,12 +1,17 @@
-// Bundle Finder for itch.io: daily scraper. Downloads itch.io's bundle and
-// sale lists and each bundle's page (politely, one at a time), parses them
-// with ../parse.js and writes site/: bundles.json + the page itself.
-// Bundle pages are kept in --cache between runs (GitHub's job cache): each run
-// fetches the four list pages (prices, discounts, end dates, money raised),
-// new bundles, and up to --refresh of the oldest saved pages, within --budget
-// minutes, so itch.io gets a few dozen requests a day.
+// Bundle Finder for itch.io: the scraper behind the online page. Each run:
+//  1. reads itch.io's Bundles / Co-op / With goal / Sales lists (prices, discounts,
+//     end dates, money raised) and the pages of hand-added bundles
+//     (extra-bundles.txt) and of new ones;
+//  2. discovers bundles itch's lists leave out: every sale and bundle has a number
+//     that counts up (itch.io/s/228407, itch.io/b/3019), so it checks each number
+//     created since the last run, keeping bundles that are still running;
+//  3. refreshes up to --refresh of the oldest saved pages;
+//  4. with any time left, walks back through older numbers (--back-range for sales,
+//     all co-op bundles), so long-running bundles turn up too.
+// Pages and the discovery position are kept in --cache between runs (GitHub's job
+// cache). Everything stays within --budget minutes, one request at a time.
 //   node scrape.mjs [--out ../site] [--cache dir] [--delay 1500] [--refresh 40]
-//                   [--max-age-days 3] [--budget 20]
+//                   [--max-age-days 3] [--budget 45] [--back-range 15000]
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -24,7 +29,8 @@ const CACHE = path.resolve(arg('cache', path.join(here, '.cache')));
 const DELAY = +arg('delay', 1500);
 const REFRESH = +arg('refresh', 40);
 const MAX_AGE = +arg('max-age-days', 3) * 86400000;
-const BUDGET_END = Date.now() + +arg('budget', 20) * 60000;
+const BUDGET_END = Date.now() + +arg('budget', 45) * 60000;
+const BACK_RANGE = +arg('back-range', 15000);
 const UA = 'BundleFinder/1.0 (+https://polytricity.itch.io/bundle-finder)';
 
 const LISTS = {
@@ -35,11 +41,14 @@ const LISTS = {
 };
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function get(url) {
+// one page; follows itch's redirect from /s/<number> to /s/<number>/<name>.
+// Returns null for a page that doesn't exist.
+async function page(url) {
   for (let attempt = 1; ; attempt++) {
     await sleep(DELAY);
     const r = await fetch(url, { headers: { 'User-Agent': UA } });
-    if (r.ok) return r.text();
+    if (r.ok) return { text: await r.text(), url: r.url };
+    if (r.status === 404 || r.status === 410) return null;
     if ((r.status === 429 || r.status >= 500) && attempt < 5) {
       const after = +r.headers.get('retry-after') || 0;
       await sleep(Math.max(after * 1000, 15000 * attempt));
@@ -47,6 +56,11 @@ async function get(url) {
     }
     throw new Error(`${r.status} ${url}`);
   }
+}
+async function get(url) {
+  const p = await page(url);
+  if (!p) throw new Error(`404 ${url}`);
+  return p.text;
 }
 function trim(html, startRe) {
   const m = startRe.exec(html);
@@ -60,7 +74,7 @@ function init(html) {
   try { return m ? JSON.parse(m[1]) : null; } catch { return null; }
 }
 
-const D = { fetched: new Date().toISOString(), lists: {}, extra: [], details: {} };
+const D = { fetched: new Date().toISOString(), lists: {}, extra: [], found: [], details: {} };
 const paths = new Set();
 for (const [name, url] of Object.entries(LISTS)) {
   console.log('list', url);
@@ -83,30 +97,97 @@ fs.mkdirSync(CACHE, { recursive: true });
 const keyOf = p => p.replace(/^\/([bs])\/(\d+)\/.*$/, '$1$2');
 const file = (p, ext) => path.join(CACHE, keyOf(p) + ext);
 const age = p => fs.existsSync(file(p, '.html')) ? Date.now() - fs.statSync(file(p, '.html')).mtimeMs : Infinity;
-// new bundles first, then the oldest saved pages past MAX_AGE (at most REFRESH of them)
-const all = [...paths];
-// hand-added bundles first: they aren't on itch's lists, so without their page there's nothing to show
-const extraFirst = (x, y) => D.extra.includes(y) - D.extra.includes(x);
-const fresh = all.filter(p => age(p) === Infinity).sort(extraFirst);
-const stale = all.filter(p => age(p) !== Infinity && age(p) > MAX_AGE).sort((x, y) => age(y) - age(x)).slice(0, REFRESH);
-let fetched = 0, failed = 0, outOfTime = 0;
-for (const p of [...fresh, ...stale]) {
-  if (Date.now() > BUDGET_END) { outOfTime++; continue; }
-  try {
-    const raw = await get('https://itch.io' + p);
-    fs.writeFileSync(file(p, '.html'), trim(raw, /<div class="[a-z_]+_page promotion_page/));
-    fs.writeFileSync(file(p, '.json'), JSON.stringify(init(raw)));
-    fetched++;
-    if (fetched % 25 === 0) console.log(`${fetched} / ${fresh.length + stale.length} bundle pages`);
-  } catch (e) { failed++; console.warn('skipped', p, e.message); }
+const outOfTime = () => Date.now() > BUDGET_END;
+const save = (p, raw) => {
+  const html = trim(raw, /<div class="[a-z_]+_page promotion_page/), ini = init(raw);
+  fs.writeFileSync(file(p, '.html'), html);
+  fs.writeFileSync(file(p, '.json'), JSON.stringify(ini));
+  return { html, ini };
+};
+const ended = ini => ini && ini.end_date && Date.parse(ini.end_date.replace(' ', 'T') + (/Z$/.test(ini.end_date) ? '' : 'Z')) < Date.now();
+// a bundle says "Buy everything for $9"; a sale says "Each item 50% off! or buy everything for $18"
+const isBundle = (p, html) => p.startsWith('/b/') ||
+  (/class="bundle_price"/.test(html) && !/each item[^!]*% off/i.test(html.replace(/<[^>]*>/g, '')));
+
+// discovery state, kept with the pages
+const stateFile = path.join(CACHE, 'discovery.json');
+const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { found: [] };
+const maxListed = t => Math.max(0, ...[...paths].filter(p => p.startsWith('/' + t + '/')).map(p => +p.split('/')[2]));
+for (const t of ['s', 'b']) {
+  if (!state[t]) {
+    const top = maxListed(t);
+    state[t] = { next: top + 1, low: top, floor: t === 's' ? Math.max(1, top - BACK_RANGE) : 1 };
+  }
 }
+for (const p of state.found) paths.add(p);
+D.found = state.found;
+
+let fetched = 0, failed = 0, discovered = 0, checked = 0;
+async function fetchPage(p) {
+  try { save(p, await get('https://itch.io' + p)); fetched++; }
+  catch (e) { failed++; console.warn('skipped', p, e.message); }
+}
+// check one number; keep it if it is a bundle that is still running
+async function check(t, id) {
+  checked++;
+  let r;
+  try { r = await page(`https://itch.io/${t}/${id}`); }
+  catch (e) { failed++; console.warn('skipped', t, id, e.message); return true; }
+  if (!r) return false;
+  const p = new URL(r.url).pathname;
+  if (paths.has(p)) return true;
+  const ini = init(r.text);
+  if (ended(ini)) return true;
+  const { html } = save(p, r.text);
+  if (!isBundle(p, html)) { fs.rmSync(file(p, '.html')); fs.rmSync(file(p, '.json')); return true; }
+  state.found.push(p); paths.add(p); discovered++;
+  return true;
+}
+
+// 1. hand-added and newly listed bundles (hand-added first: they have no list data)
+const extraFirst = (x, y) => D.extra.includes(y) - D.extra.includes(x);
+const fresh = [...paths].filter(p => age(p) === Infinity).sort(extraFirst);
+for (const p of fresh) { if (outOfTime()) break; await fetchPage(p); }
+
+// 2. every number since the last run, until 30 in a row don't exist yet
+for (const t of ['s', 'b']) {
+  let misses = 0;
+  while (!outOfTime() && misses < 30) {
+    misses = (await check(t, state[t].next)) ? 0 : misses + 1;
+    state[t].next++;
+  }
+  state[t].next -= misses;   // the missing ones at the top may just not exist yet
+}
+console.log(`forward: sales up to ${state.s.next - 1}, co-op bundles up to ${state.b.next - 1}`);
+
+// 3. the oldest saved pages
+const stale = [...paths].filter(p => age(p) !== Infinity && age(p) > MAX_AGE).sort((x, y) => age(y) - age(x)).slice(0, REFRESH);
+for (const p of stale) { if (outOfTime()) break; await fetchPage(p); }
+
+// 4. back through older numbers with the time that's left, sales and co-op bundles in turn
+for (let turn = 0; !outOfTime() && (state.s.low > state.s.floor || state.b.low > state.b.floor); turn++) {
+  const t = (turn % 2 === 0 && state.s.low > state.s.floor) || state.b.low <= state.b.floor ? 's' : 'b';
+  await check(t, state[t].low);
+  state[t].low--;
+}
+console.log(`backward: sales down to ${state.s.low} (stops at ${state.s.floor}), co-op bundles down to ${state.b.low}`);
+
+// drop discovered bundles that have ended
+state.found = state.found.filter(p => {
+  const j = fs.existsSync(file(p, '.json')) ? JSON.parse(fs.readFileSync(file(p, '.json'), 'utf8')) : null;
+  if (ended(j)) { paths.delete(p); return false; }
+  return true;
+});
+D.found = state.found;
+fs.writeFileSync(stateFile, JSON.stringify(state));
+
 let missing = 0;
-for (const p of all) {
+for (const p of paths) {
   if (!fs.existsSync(file(p, '.html'))) { missing++; continue; }
   const j = fs.readFileSync(file(p, '.json'), 'utf8');
   D.details[p] = { init: j === 'null' ? null : JSON.parse(j), html: fs.readFileSync(file(p, '.html'), 'utf8') };
 }
-console.log(`bundle pages: ${fetched} fetched (${fresh.length} new, ${stale.length} refreshed), ${failed} failed, ${outOfTime} left for the next run, ${missing} without a page yet`);
+console.log(`pages: ${fetched} fetched, ${checked} numbers checked, ${discovered} new bundles found (${state.found.length} found so far), ${failed} failed, ${missing} still without a page`);
 
 const parser = new DOMParser();
 const bundles = buildBundles(D, html => parser.parseFromString('<!DOCTYPE html><html><body>' + html + '</body></html>', 'text/html'));

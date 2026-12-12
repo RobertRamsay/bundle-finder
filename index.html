@@ -308,7 +308,8 @@ function render(list, words) {
         </div>
         <div class="badges">
           <span class="badge type">${kindName[b.kind]}</span>
-          ${b.lists.has('extra') ? '<span class="badge" title="Not on itch.io\'s bundle lists; added to Bundle Finder by hand">added by hand</span>' : ''}
+          ${b.lists.has('found') && !b.lists.has('extra') ? '<span class="badge" title="Not on itch.io\'s bundle lists; Bundle Finder found it by itself">not on itch\'s lists</span>' : ''}
+          ${b.lists.has('extra') ?'<span class="badge" title="Not on itch.io\'s bundle lists; added to Bundle Finder by hand">added by hand</span>' : ''}
           ${left ? `<span class="badge${ending ? ' ending' : ''}">${left}</span>` : ''}
           ${isNew ? '<span class="badge new">new</span>' : ''}
           ${[...b.platforms].map(p => `<span class="badge">${p}</span>`).join('')}
