@@ -182,7 +182,7 @@ async function load() {
       const r = await fetch(ONLINE_DATA, { cache: wait || sessionStorage.getItem('ibf-refresh') ? 'reload' : 'no-cache' });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const j = await r.json();
-      return { list: j.bundles, fetched: j.fetched, how: 'Updated every day.' };
+      return { list: j.bundles, fetched: j.fetched, how: 'Updated every 3 hours.' };
     } catch (e) { last = e; }
   }
   last.online = true;

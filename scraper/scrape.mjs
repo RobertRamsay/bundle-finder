@@ -42,18 +42,26 @@ const LISTS = {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // one page; follows itch's redirect from /s/<number> to /s/<number>/<name>.
-// Returns null for a page that doesn't exist.
+// Returns null for a page that doesn't exist. Pacing adapts: itch.io answers 429
+// when asked too fast, so the gap doubles on a 429 and shrinks again after a run
+// of successes, settling at the rate itch accepts.
+let gap = DELAY, okStreak = 0, throttled = 0;
 async function page(url) {
   for (let attempt = 1; ; attempt++) {
-    await sleep(DELAY);
+    await sleep(gap);
     const r = await fetch(url, { headers: { 'User-Agent': UA } });
-    if (r.ok) return { text: await r.text(), url: r.url };
-    if (r.status === 404 || r.status === 410) return null;
-    if ((r.status === 429 || r.status >= 500) && attempt < 5) {
+    if (r.status === 429 || r.status >= 500) {
+      throttled++; okStreak = 0;
+      gap = Math.min(gap * 2, 30000);
       const after = +r.headers.get('retry-after') || 0;
-      await sleep(Math.max(after * 1000, 15000 * attempt));
-      continue;
+      if (after) await sleep(after * 1000);
+      if (attempt < 6) continue;
     }
+    if (r.ok) {
+      if (++okStreak >= 15 && gap > DELAY) { gap = Math.max(DELAY, Math.round(gap * 0.8)); okStreak = 0; }
+      return { text: await r.text(), url: r.url };
+    }
+    if (r.status === 404 || r.status === 410) return null;
     throw new Error(`${r.status} ${url}`);
   }
 }
@@ -187,6 +195,7 @@ for (const p of paths) {
   const j = fs.readFileSync(file(p, '.json'), 'utf8');
   D.details[p] = { init: j === 'null' ? null : JSON.parse(j), html: fs.readFileSync(file(p, '.html'), 'utf8') };
 }
+console.log(`pacing: ${throttled} times asked to slow down, ended at one request every ${(gap / 1000).toFixed(1)} s`);
 console.log(`pages: ${fetched} fetched, ${checked} numbers checked, ${discovered} new bundles found (${state.found.length} found so far), ${failed} failed, ${missing} still without a page`);
 
 const parser = new DOMParser();
