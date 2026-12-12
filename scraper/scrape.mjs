@@ -85,7 +85,9 @@ const file = (p, ext) => path.join(CACHE, keyOf(p) + ext);
 const age = p => fs.existsSync(file(p, '.html')) ? Date.now() - fs.statSync(file(p, '.html')).mtimeMs : Infinity;
 // new bundles first, then the oldest saved pages past MAX_AGE (at most REFRESH of them)
 const all = [...paths];
-const fresh = all.filter(p => age(p) === Infinity);
+// hand-added bundles first: they aren't on itch's lists, so without their page there's nothing to show
+const extraFirst = (x, y) => D.extra.includes(y) - D.extra.includes(x);
+const fresh = all.filter(p => age(p) === Infinity).sort(extraFirst);
 const stale = all.filter(p => age(p) !== Infinity && age(p) > MAX_AGE).sort((x, y) => age(y) - age(x)).slice(0, REFRESH);
 let fetched = 0, failed = 0, outOfTime = 0;
 for (const p of [...fresh, ...stale]) {
