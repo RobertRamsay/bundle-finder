@@ -95,7 +95,6 @@
     <label><input type="checkbox" data-type="bundle" checked> Bundles</label>
     <label><input type="checkbox" data-type="coop" checked> Co-op bundles</label>
     <label><input type="checkbox" data-type="sale"> Sales (discounts, not bundles)</label>
-    <label><input type="checkbox" data-type="extra" checked> From extra-bundles.txt</label>
 
     <h3>Contains</h3>
     <label><input type="checkbox" data-contents="games" checked> Games <span class="hint" data-count="games"></span></label>
@@ -135,7 +134,8 @@
     <div class="row" style="margin-top:6px">Started in last <input type="number" id="newDays" min="0" placeholder="any"> days</div>
 
     <button class="reset" id="reset">Reset filters</button>
-    <p class="hint" style="margin-top:18px">Made by <a href="https://polytricity.itch.io" target="_blank">polytricity</a>. Not affiliated with itch.io.</p>
+    <p class="hint" style="margin-top:18px">Missing a bundle? itch.io's lists leave some out: post its link in the comments on <a href="https://polytricity.itch.io/bundle-finder" target="_blank">the Bundle Finder page</a> and it will be added.</p>
+    <p class="hint">Made by <a href="https://polytricity.itch.io" target="_blank">polytricity</a>. Not affiliated with itch.io.</p>
   </aside>
   <main>
     <div id="summary"></div>
@@ -231,7 +231,7 @@ function apply() {
   const endD = num('endDays'), newD = num('newDays'), minDisc = +$('minDisc').value, genre = $('genre').value;
   const now = Date.now();
   let list = all.filter(b => {
-    if (!types.has(b.kind) && !(types.has('extra') && b.lists.has('extra'))) return false;
+    if (!types.has(b.kind)) return false;
     if (!contents.has(b.contents || 'mixed')) return false;
     if (t.inc.some(w => !b.blob.includes(w)) || t.exc.some(w => b.blob.includes(w))) return false;
     if ($('onSale').checked && !(b.savings > 0)) return false;
@@ -308,6 +308,7 @@ function render(list, words) {
         </div>
         <div class="badges">
           <span class="badge type">${kindName[b.kind]}</span>
+          ${b.lists.has('extra') ? '<span class="badge" title="Not on itch.io\'s bundle lists; added to Bundle Finder by hand">added by hand</span>' : ''}
           ${left ? `<span class="badge${ending ? ' ending' : ''}">${left}</span>` : ''}
           ${isNew ? '<span class="badge new">new</span>' : ''}
           ${[...b.platforms].map(p => `<span class="badge">${p}</span>`).join('')}
@@ -336,7 +337,6 @@ async function init() {
   const cc = {};
   all.forEach(b => cc[b.contents || 'mixed'] = (cc[b.contents || 'mixed'] || 0) + 1);
   document.querySelectorAll('[data-count]').forEach(el => el.textContent = '(' + (cc[el.dataset.count] || 0) + ')');
-  if (!all.some(b => b.lists.has('extra'))) document.querySelector('[data-type="extra"]').closest('label').style.display = 'none';
   const genreCount = {};
   all.forEach(b => b.genres.forEach(g => genreCount[g] = (genreCount[g] || 0) + 1));
   Object.entries(genreCount).sort((a, b) => b[1] - a[1]).forEach(([g, n]) => {

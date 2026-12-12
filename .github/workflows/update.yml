@@ -2,14 +2,15 @@ name: Update bundles
 
 on:
   schedule:
-    - cron: '17 6 * * *'   # every day, 06:17 UTC
+    - cron: '17 6 * * *'    # twice a day: GitHub sometimes skips a scheduled run
+    - cron: '17 18 * * *'
   workflow_dispatch:
   push:
     branches: [main]
     paths: ['index.html', 'parse.js', 'extra-bundles.txt', 'scraper/**', '.github/workflows/**']
 
 permissions:
-  contents: read
+  contents: write   # only for the keep-alive commit below
   pages: write
   id-token: write
 
@@ -38,6 +39,17 @@ jobs:
           restore-keys: bundle-pages-
       - run: node scrape.mjs --out ../site
         working-directory: scraper
+      # GitHub turns scheduled runs off after 60 days without a commit: keep them on
+      - name: Keep the schedule alive
+        if: github.event_name == 'schedule'
+        run: |
+          last=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - last )) -gt $(( 45 * 86400 )) ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "Keep the daily update running"
+            git push
+          fi
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

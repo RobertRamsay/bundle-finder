@@ -68,8 +68,10 @@ for (const [name, url] of Object.entries(LISTS)) {
   D.lists[name] = html;
   for (const m of html.matchAll(/class="sale_title"><a href="(\/[bs]\/\d+\/[^"]*)"/g)) paths.add(m[1]);
 }
-const extraFile = path.join(root, 'extra-bundles.txt');
-if (fs.existsSync(extraFile)) {
+// bundles itch.io's lists leave out: scraper/extra-bundles.txt (the online list) and
+// the Windows download's extra-bundles.txt (empty unless someone fills it in)
+for (const extraFile of [path.join(here, 'extra-bundles.txt'), path.join(root, 'extra-bundles.txt')]) {
+if (!fs.existsSync(extraFile)) continue;
   for (const line of fs.readFileSync(extraFile, 'utf8').split(/\r?\n/)) {
     if (line.trim().startsWith('#')) continue;
     const m = /itch\.io(\/[bs]\/\d+\/[A-Za-z0-9_-]*)/.exec(line);

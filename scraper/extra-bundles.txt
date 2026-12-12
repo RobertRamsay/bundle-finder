@@ -1,0 +1,4 @@
+# Bundles the online Bundle Finder includes although itch.io's Bundles / Sales
+# lists leave them out. One itch.io bundle or sale link per line; # lines are ignored.
+# Suggestions come in through the comments on https://polytricity.itch.io/bundle-finder
+https://itch.io/s/228407/the-amiga-bundle

@@ -94,6 +94,15 @@
       if (init.start_date) b.start = utc(init.start_date);
       if (init.end_date && !b.end) b.end = utc(init.end_date);
       if (init.group_noun && !b.noun) b.noun = init.group_noun;
+      if (!b.noun) {
+        // bundles that aren't on itch's lists: the share text says "... for 5 games"
+        const share = doc.querySelector('.twitter_link, .bluesky_link');
+        const href = share ? attr(share, 'href') : '';
+        let text = '';
+        try { text = decodeURIComponent((/[?&]text=([^&]*)/.exec(href) || [])[1] || ''); } catch (e) {}
+        const m = /\bfor\s+(\d+)\s+([A-Za-z][A-Za-z ]*?)\s*$/.exec(text.split('\n')[0]);
+        if (m) { b.noun = m[2]; if (!b.itemCount) b.itemCount = +m[1]; }
+      }
       const t = doc.querySelector('.promotion_title'); if (t && !b.title) b.title = txt(t);
       const host = doc.querySelector('.promotion_host');
       if (host && !b.authors.length) b.authors = [...host.querySelectorAll('a')].map(txt);
@@ -131,7 +140,7 @@
     }
 
     return [...bundles.values()].filter(b => b.title).map(b => {
-      b.kind = b.lists.has('extra') && b.lists.size === 1 ? 'extra' : b.path.startsWith('/b/') || b.lists.has('coop') ? 'coop' : b.saleType === 'sale' ? 'sale' : 'bundle';
+      b.kind = b.path.startsWith('/b/') || b.lists.has('coop') ? 'coop' : b.saleType === 'sale' ? 'sale' : 'bundle';
       if (b.price == null && b.savings === 100) b.price = 0;
       b.contents = contentsOf(b.noun);
       if (b.savings == null && b.fullPrice && b.price != null) b.savings = Math.round(100 * (1 - b.price / b.fullPrice));
